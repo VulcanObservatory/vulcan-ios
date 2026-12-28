@@ -1,0 +1,133 @@
+name: CI
+
+# Vulcão — iOS app.
+# Built ONLY here, on CI: no local Xcode builds. Every push to main and every pull
+# request must pass the VulcanCore tests and archive cleanly.
+#
+# Jobs:
+#   test    → VulcanCore unit tests (swift test, no simulator needed)
+#   ipa     → unsigned IPA (sideload via Xcode/AltStore), uploaded as an artifact
+#   publish → re-publishes the raw .ipa into the master repo's rolling "apps" release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  repository_dispatch:
+    types: [vulcan-master-updated]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: VulcanCore tests
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        run: swift test --package-path ios/Packages/VulcanCore
+
+  ipa:
+    name: iOS IPA (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 45
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -E "iphoneos" || true
+
+      - name: Install XcodeGen (project is generated, never committed)
+        run: |
+          curl -sSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q xcodegen.zip -d xcodegen-dist
+          echo "XGEN=$(find "$(pwd)/xcodegen-dist" -type f -name xcodegen | head -1)" >> "$GITHUB_ENV"
+
+      - name: Generate Xcode project from project.yml
+        working-directory: ios
+        run: |
+          "$XGEN" generate
+
+      - name: Archive app (unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild archive \
+            -project Vulcan.xcodeproj \
+            -scheme Vulcan \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/Vulcan.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            -quiet
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          mkdir -p build/Payload
+          cp -R build/Vulcan.xcarchive/Products/Applications/Vulcan.app build/Payload/
+          (cd build && zip -qry vulcan-ios.ipa Payload)
+          ls -lh build/vulcan-ios.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ios-ipa
+          if-no-files-found: error
+          path: ios/build/vulcan-ios.ipa
+
+      - name: Upload xcodebuild log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-logs
+          if-no-files-found: ignore
+          path: |
+            ios/build/*.log
+            /Users/runner/Library/Developer/Xcode/DerivedData/**/Logs/**/*.log
+
+  publish:
+    name: Publish IPA to the master repo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: ipa
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'repository_dispatch')
+    permissions:
+      contents: read
+    steps:
+      - name: Download built artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-ipa
+          path: dist
+
+      - name: Attach to the master repo's rolling "apps" release
+        env:
+          GH_TOKEN: ${{ secrets.MASTER_REPO_TOKEN }}
+          MASTER: ${{ vars.VULCAN_MASTER_REPO || 'VulcanObservatory/vulcanobservatory.github.io' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "MASTER_REPO_TOKEN is not set in this repository; skipping publish." >&2
+            exit 1
+          fi
+          if ! gh release view apps -R "$MASTER" > /dev/null 2>&1; then
+            gh release create apps -R "$MASTER" --prerelease \
+              --title "Apps (rolling builds)" \
+              --notes "Rolling builds of the Vulcão apps for every platform. Real files, not zips: APK (release is debug-signed and installs directly), AAB for Play upload, unsigned IPA, macOS dmg, Windows installer and portable exe, Linux AppImage and deb."
+          fi
+          gh release upload apps dist/vulcan-ios.ipa -R "$MASTER" --clobber
+          gh release view apps -R "$MASTER" --json assets --jq '.assets[] | .name + " (" + (.size|tostring) + " bytes)"'

@@ -1,0 +1,21 @@
+# iOS — generated project + local build products (builds happen on CI only)
+ios/Vulcan.xcodeproj/
+ios/DerivedData/
+ios/*.ipa
+xcuserdata/
+*.xcuserstate
+xcodegen-dist/
+xcodegen.zip
+*.xcarchive
+build/
+dist/
+
+# Swift Package
+.build/
+
+# IDE
+.idea/
+.DS_Store
+
+# Logs
+*.log
