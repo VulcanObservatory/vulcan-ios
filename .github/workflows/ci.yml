@@ -117,7 +117,7 @@ jobs:
       - name: Attach to the master repo's rolling "apps" release
         env:
           GH_TOKEN: ${{ secrets.MASTER_REPO_TOKEN }}
-          MASTER: ${{ vars.VULCAN_MASTER_REPO || 'VulcanObservatory/vulcanobservatory.github.io' }}
+          MASTER: ${{ vars.VULCAN_MASTER_REPO || 'VulcanObservatory/Vulcan-Observatory' }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then
