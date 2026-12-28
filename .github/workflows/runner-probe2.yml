@@ -1,0 +1,24 @@
+name: Runner probe 2
+on:
+  workflow_dispatch:
+jobs:
+  l15intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; uname -m
+  l26:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; uname -m
+  l15large:
+    runs-on: macos-15-large
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; uname -m
+  l14xlarge:
+    runs-on: macos-14-xlarge
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; uname -m
