@@ -1,0 +1,113 @@
+name: iOS build (manual runner)
+
+# Manual macOS build used while the macos-15 (arm64) pool has no capacity.
+# Pick the runner pool when dispatching: whichever pool frees a machine first
+# produces the unsigned IPA and publishes it to the master repo's "apps" release.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner label
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-26
+          - macos-14
+
+concurrency:
+  group: ios-manual-${{ inputs.runner }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Unsigned IPA on ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcodebuild -showsdks | grep -E "iphoneos" || true
+
+      - name: VulcanCore tests
+        run: swift test --package-path ios/Packages/VulcanCore
+
+      - name: Install XcodeGen
+        run: |
+          curl -sSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q xcodegen.zip -d xcodegen-dist
+          echo "XGEN=$(find "$(pwd)/xcodegen-dist" -type f -name xcodegen | head -1)" >> "$GITHUB_ENV"
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: |
+          "$XGEN" generate
+
+      - name: Archive app (unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild archive \
+            -project Vulcan.xcodeproj \
+            -scheme Vulcan \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/Vulcan.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            -quiet
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          mkdir -p build/Payload
+          cp -R build/Vulcan.xcarchive/Products/Applications/Vulcan.app build/Payload/
+          (cd build && zip -qry vulcan-ios.ipa Payload)
+          ls -lh build/vulcan-ios.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa-manual
+          if-no-files-found: error
+          path: ios/build/vulcan-ios.ipa
+
+  publish:
+    name: Publish IPA to the master repo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: build
+    concurrency:
+      group: ios-ipa-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Download built artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-ipa-manual
+          path: dist
+
+      - name: Attach to the master repo's rolling "apps" release
+        env:
+          GH_TOKEN: ${{ secrets.MASTER_REPO_TOKEN }}
+          MASTER: ${{ vars.VULCAN_MASTER_REPO || 'VulcanObservatory/Vulcan-Observatory' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "MASTER_REPO_TOKEN is not set in this repository; skipping publish." >&2
+            exit 1
+          fi
+          gh release upload apps dist/vulcan-ios.ipa -R "$MASTER" --clobber
+          gh release view apps -R "$MASTER" --json assets --jq '.assets[] | .name + " (" + (.size|tostring) + " bytes)"'
