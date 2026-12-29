@@ -14,7 +14,7 @@ concurrency:
 jobs:
   release:
     name: iOS release build
-    runs-on: macos-15
+    runs-on: macos-15-intel  # arm64 pool (macos-15) does not allocate runners
     timeout-minutes: 60
     permissions:
       contents: write
