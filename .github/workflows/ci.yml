@@ -28,7 +28,7 @@ defaults:
 jobs:
   test:
     name: VulcanCore tests
-    runs-on: macos-15
+    runs-on: macos-15-intel  # arm64 pool (macos-15) does not allocate runners
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +37,7 @@ jobs:
 
   ipa:
     name: iOS IPA (unsigned)
-    runs-on: macos-15
+    runs-on: macos-15-intel  # arm64 pool (macos-15) does not allocate runners
     timeout-minutes: 45
     needs: test
     steps:
